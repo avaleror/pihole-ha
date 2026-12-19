@@ -1,0 +1,30 @@
+- name: Base packages
+  ansible.builtin.apt:
+    name: [bind9-dnsutils, curl, ca-certificates]   # bind9-dnsutils gives dig; "dnsutils" is only a transitional name on trixie
+    state: present
+
+- name: Wifi off in firmware (two IPs in one subnet confuse keepalived)
+  ansible.builtin.lineinfile:
+    path: /boot/firmware/config.txt
+    line: dtoverlay=disable-wifi
+  register: wifi
+  notify: Reboot needed
+
+- name: Read network settings
+  ansible.builtin.shell: |
+    con=$(nmcli -t -f NAME,DEVICE con show --active | awk -F: '$2=="{{ lan_interface }}"{print $1}')
+    nmcli -g ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns con show "$con"
+  register: net
+  changed_when: false
+  check_mode: false
+
+# Checked, not changed: "nmcli device reapply" drops the VIP for a moment. Fix by hand (see README).
+- name: Static IP, gateway and DNS as in the inventory
+  ansible.builtin.assert:
+    that:
+      - net.stdout_lines[0] == 'manual'
+      - net.stdout_lines[1] == ansible_host ~ '/' ~ lan_prefix
+      - net.stdout_lines[2] == lan_gateway
+      - net.stdout_lines[3] == system_dns
+    fail_msg: "Network differs: {{ net.stdout_lines }}. Expected manual, {{ ansible_host }}/{{ lan_prefix }}, {{ lan_gateway }}, {{ system_dns }}."
+    quiet: true

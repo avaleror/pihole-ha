@@ -1,0 +1,48 @@
+# Network
+lan_gateway: 192.168.50.1
+lan_prefix: 24
+vip: 192.168.50.53
+vrrp_id: 53
+lan_interface: eth0
+system_dns: "{{ vip }}"            # what the Pis use for their own lookups
+
+# Unbound listens here; Pi-hole forwards to it
+unbound_listen: "127.0.0.1#5335"
+
+# Local names under lab_domain. This list is the source of truth: records added
+# in the Pi-hole web UI get replaced on the next apply. Add them here instead.
+lab_domain: lab.example.com           # use a subdomain of a domain you own
+lab_records:
+  - { ip: 192.168.50.1,  name: router }
+  - { ip: 192.168.50.11, name: pihole1 }
+  - { ip: 192.168.50.12, name: pihole2 }
+  - { ip: 192.168.50.53, name: dns }
+  - { ip: 192.168.50.20, name: server }
+
+# Pi-hole settings applied with pihole-FTL --config on both Pis
+ftl_settings:
+  dns.upstreams: ["{{ unbound_listen }}"]
+  dns.listeningMode: ALL             # needed for the VIP and Tailscale clients; never forward port 53 on the router
+  dns.dnssec: false                  # Unbound validates
+  dns.hosts: "{{ lab_records | map(attribute='ip') | zip(lab_records | map(attribute='name') | map('regex_replace', '$', '.' ~ lab_domain)) | map('join', ' ') | list }}"
+  misc.dnsmasq_lines: ["local=/{{ lab_domain }}/"]   # does not sync through nebula-sync
+  database.DBinterval: 300           # query DB to the SD card every 5 min, not every minute
+  webserver.api.app_sudo: true       # nebula-sync needs it on both sides
+
+# nebula-sync, on the replica
+nebula_sync_version: 0.11.3
+nebula_sync_sha256: 67b978edf4e98e663c3a288510fdfd6f575e38bed9686aa468c59e147aacb33a
+nebula_sync_cron: "0 * * * *"
+timezone: UTC                        # when nebula-sync's cron runs
+
+# Tailscale subnet router on both Pis (optional: set tailscale_enabled: false to skip the role)
+tailscale_enabled: true
+tailscale_routes: 192.168.50.0/24
+
+# Daily Teleporter backup on the backup host (runs as the user who runs ./ha)
+backup_dir: "{{ lookup('env', 'HOME') }}/backups/pihole"
+backup_keep: 30
+backup_time: { minute: "30", hour: "3" }
+
+# Derived
+pihole_primary_ip: "{{ (groups.piholes | map('extract', hostvars) | selectattr('pihole_role', 'eq', 'primary') | first).ansible_host }}"

@@ -1,0 +1,6 @@
+inventory/group_vars/all/secrets.yml
+*.retry
+.DS_Store
+CLAUDE.md
+__pycache__/
+inventory.local/

@@ -1,0 +1,39 @@
+- name: Pi-hole present
+  ansible.builtin.stat:
+    path: /usr/local/bin/pihole
+  register: pihole_bin
+
+- name: Stop if Pi-hole is missing (fresh install is not automated yet)
+  ansible.builtin.assert:
+    that: pihole_bin.stat.exists
+    fail_msg: "Pi-hole is not installed on {{ inventory_hostname }}. Install it first (README, 'Rebuilding a Pi')."
+    quiet: true
+
+- name: Read Pi-hole settings
+  ansible.builtin.command: pihole-FTL --config {{ item.key }}
+  loop: "{{ ftl_settings | dict2items }}"
+  loop_control: { label: "{{ item.key }}" }
+  register: ftl_now
+  changed_when: false
+  check_mode: false
+
+- name: Settings that differ
+  ansible.builtin.set_fact:
+    ftl_drift: "{{ ftl_drift | default([]) + [item.item] }}"
+  loop: "{{ ftl_now.results }}"
+  loop_control: { label: "{{ item.item.key }}" }
+  when: item.stdout != (item.item.value | ftl_format)
+
+- name: Would change (check mode)
+  ansible.builtin.debug:
+    msg: "{{ item.key }}: {{ item.value | ftl_format }}"
+  loop: "{{ ftl_drift | default([]) }}"
+  loop_control: { label: "{{ item.key }}" }
+  changed_when: true
+  when: ansible_check_mode
+
+- name: Apply settings that differ
+  ansible.builtin.command:
+    argv: [pihole-FTL, --config, "{{ item.key }}", "{{ item.value | ftl_arg }}"]
+  loop: "{{ ftl_drift | default([]) }}"
+  loop_control: { label: "{{ item.key }}" }

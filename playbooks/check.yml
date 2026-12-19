@@ -1,0 +1,76 @@
+# Read-only health report. Changes nothing.
+- name: Read each Pi
+  hosts: piholes
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Collect
+      ansible.builtin.shell: |
+        svc() { for s in "$@"; do printf '%s:%s ' "$s" "$(systemctl is-active "$s" 2>/dev/null)"; done; }
+        echo "vip=$(ip -4 -o addr show {{ lan_interface }} | grep -c ' {{ vip }}/')"
+        echo "services=$(svc pihole-FTL unbound keepalived {{ 'tailscaled' if tailscale_enabled | default(true) }} log2ram {{ 'nebula-sync' if pihole_role == 'replica' }})"
+        echo "pihole_local=$(dig +time=1 +tries=2 @127.0.0.1 pi.hole | grep -o 'status: [A-Z]*' | cut -d' ' -f2)"
+        echo "unbound_local=$(dig +time=1 +tries=2 @127.0.0.1 -p 5335 localhost | grep -o 'status: [A-Z]*' | cut -d' ' -f2)"
+        echo "versions=$(pihole -v 2>/dev/null | sed -n 's/^\(.*\) version is \(v[^ ]*\) (Latest: \(v[^)]*\)).*/\1 \2->\3/p' | paste -sd, -)"
+        echo "apt_updates=$(apt list --upgradable 2>/dev/null | grep -c upgradable)"
+        echo "reboot_required=$([ -f /run/reboot-required ] && echo yes || echo no)"
+        echo "root_disk=$(df --output=pcent / | tail -1 | tr -d ' ')"
+        echo "temp=$(awk '{printf "%.0f C", $1/1000}' /sys/class/thermal/thermal_zone0/temp)"
+        echo "last_vrrp=$(journalctl -u keepalived -n 200 --no-pager -o short-iso 2>/dev/null | grep -i 'Entering' | tail -1 | cut -c1-19,20- | sed 's/ .*Keepalived_vrrp\[[0-9]*\]: / /')"
+        {% if pihole_role == 'replica' %}
+        echo "last_sync=$(journalctl -u nebula-sync -n 300 --no-pager -o short-iso 2>/dev/null | grep -iE 'sync completed|error|fail' | tail -1 | cut -c1-160)"
+        {% endif %}
+      register: raw
+      changed_when: false
+      check_mode: false
+    - name: Parse
+      ansible.builtin.set_fact:
+        health: "{{ dict(raw.stdout_lines | map('split', '=', 1)) }}"
+
+- name: Report
+  hosts: backup_hosts
+  gather_facts: false
+  tasks:
+    - name: Answers from outside the Pis
+      ansible.builtin.shell: |
+        for s in {{ vip }} {% for h in groups.piholes %}{{ hostvars[h].ansible_host }} {% endfor %}; do
+          printf '%s=%s\n' "$s" "$(dig +time=2 +tries=1 +short dns.{{ lab_domain }} @$s | head -1)"
+        done
+        newest=$(ls -1t {{ backup_dir }}/*.zip 2>/dev/null | head -1)
+        echo "backup=$( [ -n "$newest" ] && echo "$(( ($(date +%s) - $(stat -c %Y "$newest")) / 3600 )) h ago, $(ls {{ backup_dir }}/*.zip | wc -l) files" || echo none)"
+      register: outside
+      changed_when: false
+      check_mode: false
+
+    - name: Health
+      vars:
+        o: "{{ dict(outside.stdout_lines | map('split', '=', 1)) }}"
+        holders: "{{ groups.piholes | map('extract', hostvars) | selectattr('health', 'defined') | selectattr('health.vip', 'eq', '1') | map(attribute='inventory_hostname') | list }}"
+        lines: >-
+          {%- set out = [] -%}
+          {%- for h in groups.piholes | sort -%}
+          {%- set x = hostvars[h].health | default({}) -%}
+          {%- set _ = out.append(h ~ ' (' ~ hostvars[h].pihole_role ~ (', holds VIP' if x.vip | default('0') == '1' else '') ~ ')') -%}
+          {%- set _ = out.append('  services   ' ~ x.services | default('unreachable')) -%}
+          {%- set _ = out.append('  local DNS  pihole ' ~ x.pihole_local | default('?') ~ ', unbound ' ~ x.unbound_local | default('?') ~ ', from ' ~ inventory_hostname ~ ': ' ~ (o[hostvars[h].ansible_host] | default('') or 'NO ANSWER')) -%}
+          {%- set _ = out.append('  pi-hole    ' ~ x.versions | default('?')) -%}
+          {%- set _ = out.append('  os         ' ~ x.apt_updates | default('?') ~ ' updates, reboot required: ' ~ x.reboot_required | default('?') ~ ', disk ' ~ x.root_disk | default('?') ~ ', ' ~ x.temp | default('?')) -%}
+          {%- set _ = out.append('  last vrrp  ' ~ (x.last_vrrp | default('') or 'none in recent log')) -%}
+          {%- if x.last_sync is defined -%}{%- set _ = out.append('  last sync  ' ~ (x.last_sync or 'none in recent log')) -%}{%- endif -%}
+          {%- endfor -%}
+          {%- set _ = out.append('VIP ' ~ vip ~ ': ' ~ (o[vip] | default('') == vip) | ternary('answers', 'NO ANSWER') ~ ', held by ' ~ (holders | join(', ') or 'nobody')) -%}
+          {%- set _ = out.append('backups      ' ~ o.backup) -%}
+          {{ out }}
+      ansible.builtin.debug:
+        msg: "{{ lines }}"
+
+    - name: Verdict
+      vars:
+        o: "{{ dict(outside.stdout_lines | map('split', '=', 1)) }}"
+        holders: "{{ groups.piholes | map('extract', hostvars) | selectattr('health', 'defined') | selectattr('health.vip', 'eq', '1') | list | length }}"
+      ansible.builtin.assert:
+        that:
+          - o[vip] | default('') == vip
+          - holders | int == 1
+        fail_msg: "DNS through the VIP is broken or the VIP is held by {{ holders }} Pis (must be 1)."
+        success_msg: "OK: the VIP answers and exactly one Pi holds it."

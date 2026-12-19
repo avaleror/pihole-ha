@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Managed by pihole-ha. Daily Teleporter backup of the Pi-holes to this machine. Keeps the newest $KEEP per Pi.
+set -euo pipefail
+DEST=${DEST:-{{ backup_dir }}}
+KEEP=${KEEP:-{{ backup_keep }}}
+mkdir -p "$DEST" && chmod 700 "$DEST"
+rc=0
+for h in {% for h in groups.piholes | sort %}{{ hostvars[h].ansible_host }}{{ ' ' if not loop.last }}{% endfor %}; do
+  if f=$(ssh -o BatchMode=yes -o ConnectTimeout=10 {{ hostvars[groups.piholes[0]].ansible_user }}@$h \
+        'd=$(mktemp -d) && cd "$d" && sudo pihole-FTL --teleporter >/dev/null && sudo chown "$USER" "$d"/*.zip && ls "$d"/*.zip'); then
+    scp -q {{ hostvars[groups.piholes[0]].ansible_user }}@$h:"$f" "$DEST/" && chmod 600 "$DEST/$(basename "$f")"
+    ssh -o BatchMode=yes {{ hostvars[groups.piholes[0]].ansible_user }}@$h "rm -rf '$(dirname "$f")'"
+    name=$(basename "$f"); host=${name#pi-hole_}; host=${host%%_teleporter_*}
+    ls -1t "$DEST"/pi-hole_"$host"_teleporter_*.zip | tail -n +$((KEEP + 1)) | xargs -r rm -f
+    echo "$(date '+%F %T') OK $h $name"
+  else
+    echo "$(date '+%F %T') FAIL $h"; rc=1
+  fi
+done
+exit $rc

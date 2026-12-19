@@ -1,0 +1,29 @@
+- name: Backup script
+  ansible.builtin.template:
+    src: pihole-teleporter-backup.sh.j2
+    dest: "{{ ansible_env.HOME }}/.local/bin/pihole-teleporter-backup.sh"
+    mode: "0755"
+
+- name: Backup folder (holds password hashes)
+  ansible.builtin.file:
+    path: "{{ backup_dir }}"
+    state: directory
+    mode: "0700"
+
+# The line from before this repo has no "#Ansible:" marker; without this the job would run twice.
+- name: Look for a hand-made cron line
+  ansible.builtin.shell: "crontab -l 2>/dev/null | grep -B1 'pihole-teleporter-backup.sh' || true"
+  register: cron_now
+  changed_when: false
+  check_mode: false
+
+- name: Drop the hand-made cron line
+  ansible.builtin.shell: "crontab -l | grep -v 'pihole-teleporter-backup.sh' | crontab -"
+  when: "'pihole-teleporter-backup.sh' in cron_now.stdout and '#Ansible: pihole teleporter backup' not in cron_now.stdout"
+
+- name: Daily backup
+  ansible.builtin.cron:
+    name: pihole teleporter backup
+    minute: "{{ backup_time.minute }}"
+    hour: "{{ backup_time.hour }}"
+    job: "$HOME/.local/bin/pihole-teleporter-backup.sh >> {{ backup_dir }}/backup.log 2>&1"

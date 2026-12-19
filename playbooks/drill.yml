@@ -1,0 +1,75 @@
+# Failover drill: stops Pi-hole on the VIP holder for 30 s while the backup host asks the VIP every 0.5 s.
+# Run with: ./ha drill  (it asks for confirmation)
+- name: Find the VIP holder
+  hosts: piholes
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Holds the VIP?
+      ansible.builtin.shell: ip -4 -o addr show {{ lan_interface }} | grep -c ' {{ vip }}/' || true
+      register: h
+      changed_when: false
+      check_mode: false
+    - name: Remember
+      ansible.builtin.set_fact:
+        holds_vip: "{{ h.stdout == '1' }}"
+
+- name: Drill
+  hosts: backup_hosts
+  gather_facts: false
+  vars:
+    holder: "{{ groups.piholes | map('extract', hostvars) | selectattr('holds_vip') | map(attribute='inventory_hostname') | first }}"
+  tasks:
+    - name: Confirmation given
+      ansible.builtin.assert:
+        that: confirm | default('') == 'yes'
+        fail_msg: "This stops Pi-hole on {{ holder }} for 30 s. Run it with -e confirm=yes."
+        quiet: true
+
+    - name: Ask the VIP every 0.5 s for 70 s
+      ansible.builtin.shell: |
+        end=$(( $(date +%s) + 70 )); ok=0; fail=0
+        while [ "$(date +%s)" -lt "$end" ]; do
+          if dig +time=1 +tries=1 +short dns.{{ lab_domain }} @{{ vip }} | grep -qx '{{ vip }}'; then ok=$((ok+1))
+          else fail=$((fail+1)); echo "$(date +%T.%N | cut -c1-12) no answer"; fi
+          sleep 0.5
+        done
+        echo "answered=$ok failed=$fail"
+      async: 120
+      poll: 0
+      register: probe
+      changed_when: false
+
+    - name: Let the probe settle
+      ansible.builtin.pause:
+        seconds: 5
+
+    - name: Stop Pi-hole on {{ holder }}
+      ansible.builtin.systemd_service:
+        name: pihole-FTL
+        state: stopped
+      delegate_to: "{{ holder }}"
+      become: true
+
+    - name: Leave it down for 30 s
+      ansible.builtin.pause:
+        seconds: 30
+
+    - name: Start Pi-hole on {{ holder }}
+      ansible.builtin.systemd_service:
+        name: pihole-FTL
+        state: started
+      delegate_to: "{{ holder }}"
+      become: true
+
+    - name: Wait for the probe
+      ansible.builtin.async_status:
+        jid: "{{ probe.ansible_job_id }}"
+      register: result
+      until: result.finished
+      retries: 30
+      delay: 5
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ result.stdout_lines }}"

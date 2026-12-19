@@ -1,0 +1,56 @@
+- name: Installed nebula-sync version
+  ansible.builtin.command: /usr/local/bin/nebula-sync --version
+  register: ns_ver
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install nebula-sync {{ nebula_sync_version }}
+  when: ("v" ~ nebula_sync_version) not in ns_ver.stdout | default('')
+  block:
+    - name: Download release (checksum pinned)
+      ansible.builtin.get_url:
+        url: "https://github.com/lovelaze/nebula-sync/releases/download/v{{ nebula_sync_version }}/nebula-sync_{{ nebula_sync_version }}_linux_arm64.tar.gz"
+        dest: /tmp/nebula-sync.tar.gz
+        checksum: "sha256:{{ nebula_sync_sha256 }}"
+        mode: "0644"
+    - name: Unpack
+      ansible.builtin.unarchive:
+        src: /tmp/nebula-sync.tar.gz
+        dest: /tmp
+        remote_src: true
+        include: [nebula-sync]
+    - name: Install binary
+      ansible.builtin.copy:
+        src: /tmp/nebula-sync
+        dest: /usr/local/bin/nebula-sync
+        remote_src: true
+        mode: "0755"
+      notify: Restart nebula-sync
+
+- name: Config directory
+  ansible.builtin.file:
+    path: /etc/nebula-sync
+    state: directory
+    mode: "0700"
+
+- name: nebula-sync settings
+  ansible.builtin.template:
+    src: nebula-sync.env.j2
+    dest: /etc/nebula-sync/nebula-sync.env
+    mode: "0600"
+  diff: false        # holds both app passwords
+  notify: Restart nebula-sync
+
+- name: Service unit
+  ansible.builtin.copy:
+    src: nebula-sync.service
+    dest: /etc/systemd/system/nebula-sync.service
+    mode: "0644"
+  notify: Restart nebula-sync
+
+- name: nebula-sync running
+  ansible.builtin.systemd_service:
+    name: nebula-sync
+    enabled: true
+    state: started

@@ -1,0 +1,30 @@
+# Bring the Pis and the backup host in line with the inventory. One Pi at a time, replica first,
+# and a Pi must answer DNS again before the next one is touched.
+- name: Pi-holes
+  hosts: piholes
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - base
+    - unbound
+    - pihole
+    - keepalived
+    - log2ram
+    - { role: tailscale, when: tailscale_enabled | default(true) }
+    - { role: nebula_sync, when: pihole_role == 'replica' }
+  post_tasks:
+    - name: Run pending restarts now
+      ansible.builtin.meta: flush_handlers
+    - name: This Pi answers DNS before moving on
+      ansible.builtin.command: dig +time=2 +tries=3 +short dns.{{ lab_domain }} @{{ ansible_host }}
+      delegate_to: localhost
+      become: false
+      register: answer
+      changed_when: false
+      failed_when: answer.stdout != vip
+      when: not ansible_check_mode
+
+- name: Backups on the backup host
+  hosts: backup_hosts
+  roles: [backup]

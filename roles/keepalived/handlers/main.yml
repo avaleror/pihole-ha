@@ -1,0 +1,5 @@
+# reload, not restart: a restart on the VIP holder drops the VIP for a moment
+- name: Reload keepalived
+  ansible.builtin.systemd_service:
+    name: keepalived
+    state: reloaded

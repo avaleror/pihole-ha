@@ -1,0 +1,26 @@
+- name: keepalived installed
+  ansible.builtin.apt:
+    name: keepalived
+    state: present
+
+- name: Health check script
+  ansible.builtin.copy:
+    src: check_pihole.sh
+    dest: /etc/keepalived/check_pihole.sh
+    mode: "0755"
+    owner: root
+  notify: Reload keepalived
+
+- name: keepalived config
+  ansible.builtin.template:
+    src: keepalived.conf.j2
+    dest: /etc/keepalived/keepalived.conf
+    mode: "0600"
+  diff: false        # holds the VRRP password
+  notify: Reload keepalived
+
+- name: keepalived running
+  ansible.builtin.systemd_service:
+    name: keepalived
+    enabled: true
+    state: started

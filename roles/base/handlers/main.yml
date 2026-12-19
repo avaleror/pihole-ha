@@ -1,0 +1,3 @@
+- name: Reboot needed
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}: firmware setting changed, reboot this Pi when convenient (the other one keeps DNS up)."

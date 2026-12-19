@@ -1,0 +1,25 @@
+- name: Unbound installed
+  ansible.builtin.apt:
+    name: unbound
+    state: present
+  register: unbound_pkg
+
+# apt starts Unbound with the stock config, which wants port 53 and crash-loops next to Pi-hole.
+- name: Clear a crash loop left by the package install
+  ansible.builtin.command: systemctl reset-failed unbound
+  when: unbound_pkg is changed
+  changed_when: false
+
+- name: Unbound config for Pi-hole (127.0.0.1:5335 only)
+  ansible.builtin.copy:
+    src: pi-hole.conf
+    dest: /etc/unbound/unbound.conf.d/pi-hole.conf
+    mode: "0644"
+    validate: unbound-checkconf %s
+  notify: Restart unbound
+
+- name: Unbound running
+  ansible.builtin.systemd_service:
+    name: unbound
+    enabled: true
+    state: started

@@ -1,0 +1,32 @@
+- name: azlux signing key present
+  ansible.builtin.stat:
+    path: /usr/share/keyrings/azlux-archive-keyring.gpg
+  register: azlux_key
+
+- name: azlux signing key
+  ansible.builtin.get_url:
+    url: https://azlux.fr/repo.gpg
+    dest: /usr/share/keyrings/azlux-archive-keyring.gpg
+    mode: "0644"
+  when: not azlux_key.stat.exists
+
+- name: azlux repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/azlux.list
+    content: "deb [signed-by=/usr/share/keyrings/azlux-archive-keyring.gpg] http://packages.azlux.fr/debian/ {{ ansible_facts.distribution_release }} main\n"
+    mode: "0644"
+  register: azlux_repo
+
+- name: log2ram installed
+  ansible.builtin.apt:
+    name: log2ram
+    state: present
+    update_cache: "{{ azlux_repo is changed }}"
+  notify: Reboot needed
+
+# a package upgrade stops log2ram and does not start it again
+- name: log2ram running
+  ansible.builtin.systemd_service:
+    name: log2ram
+    enabled: true
+    state: started

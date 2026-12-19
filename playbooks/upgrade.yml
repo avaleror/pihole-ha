@@ -1,0 +1,130 @@
+# Rolling upgrade of OS packages and Pi-hole, one Pi at a time, replica first.
+# A Pi hands the VIP away before it is touched and only takes it back once it answers again.
+# If anything fails the run stops with keepalived off on that Pi, so the other Pi keeps the VIP.
+- name: Rolling upgrade
+  hosts: piholes
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    others: "{{ groups.piholes | difference([inventory_hostname]) }}"
+    dig_vip: dig +time=2 +tries=2 +short dns.{{ lab_domain }}
+  pre_tasks:
+    - name: The other Pi answers DNS (it carries the house meanwhile)
+      ansible.builtin.command: "{{ dig_vip }} @{{ hostvars[item].ansible_host }}"
+      delegate_to: localhost
+      become: false
+      loop: "{{ others }}"
+      register: other_ok
+      changed_when: false
+      failed_when: other_ok.stdout != vip
+
+    - name: Hand the VIP to the other Pi
+      ansible.builtin.systemd_service:
+        name: keepalived
+        state: stopped
+
+    - name: VIP gone from this Pi
+      ansible.builtin.shell: ip -4 -o addr show {{ lan_interface }} | grep -c ' {{ vip }}/' || true
+      register: holds
+      until: holds.stdout == '0'
+      retries: 10
+      delay: 1
+      changed_when: false
+
+    - name: The VIP answers from the other Pi
+      ansible.builtin.command: "{{ dig_vip }} @{{ vip }}"
+      delegate_to: localhost
+      become: false
+      register: vip_ok
+      until: vip_ok.stdout == vip
+      retries: 10
+      delay: 1
+      changed_when: false
+
+  tasks:
+    - name: Pi-hole versions before
+      ansible.builtin.command: pihole -v
+      register: pv_before
+      changed_when: false
+
+    - name: OS packages
+      ansible.builtin.apt:
+        upgrade: dist
+        update_cache: true
+        autoremove: true
+      register: os_up
+
+    - name: Pi-hole update
+      ansible.builtin.command: pihole -up
+      changed_when: false
+
+    - name: Pi-hole versions after
+      ansible.builtin.command: pihole -v
+      register: pv_after
+      changed_when: pv_after.stdout != pv_before.stdout
+
+    - name: Reboot needed?
+      ansible.builtin.stat:
+        path: /run/reboot-required
+      register: reboot_flag
+
+    # keepalived starts at boot but is stopped again right after; it only matters that it cannot win early.
+    - name: Reboot
+      ansible.builtin.reboot:
+        reboot_timeout: 600
+      when: reboot_flag.stat.exists
+
+    - name: keepalived stays off until this Pi is checked
+      ansible.builtin.systemd_service:
+        name: keepalived
+        state: stopped
+      when: reboot_flag.stat.exists
+
+    # a log2ram package upgrade stops it and leaves /var/log on the SD card
+    - name: log2ram running
+      ansible.builtin.systemd_service:
+        name: log2ram
+        state: started
+
+    - name: Pi-hole and Unbound answer, and Unbound reaches the internet
+      ansible.builtin.shell: |
+        dig +time=2 +tries=3 @127.0.0.1 pi.hole | grep -q 'status: NOERROR'
+        dig +time=2 +tries=3 @127.0.0.1 -p 5335 localhost | grep -q 'status: NOERROR'
+        dig +time=3 +tries=3 @127.0.0.1 -p 5335 pi-hole.net | grep -q 'status: NOERROR'
+      register: local_ok
+      until: local_ok.rc == 0
+      retries: 10
+      delay: 3
+      changed_when: false
+
+  post_tasks:
+    - name: keepalived back on
+      ansible.builtin.systemd_service:
+        name: keepalived
+        state: started
+
+    - name: The primary takes the VIP back
+      ansible.builtin.shell: ip -4 -o addr show {{ lan_interface }} | grep -c ' {{ vip }}/' || true
+      register: holds_again
+      until: holds_again.stdout == '1'
+      retries: 15
+      delay: 1
+      changed_when: false
+      when: pihole_role == 'primary'
+
+    - name: The VIP answers
+      ansible.builtin.command: "{{ dig_vip }} @{{ vip }}"
+      delegate_to: localhost
+      become: false
+      register: vip_again
+      until: vip_again.stdout == vip
+      retries: 10
+      delay: 1
+      changed_when: false
+
+    - name: Done
+      ansible.builtin.debug:
+        msg:
+          - "OS packages: {{ 'upgraded' if os_up is changed else 'already current' }}{{ ', rebooted' if reboot_flag.stat.exists else '' }}"
+          - "Pi-hole: {{ pv_after.stdout_lines | join(' | ') }}"

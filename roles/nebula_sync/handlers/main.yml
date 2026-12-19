@@ -1,0 +1,5 @@
+- name: Restart nebula-sync
+  ansible.builtin.systemd_service:
+    name: nebula-sync
+    state: restarted
+    daemon_reload: true

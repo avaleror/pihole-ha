@@ -1,0 +1,14 @@
+[Unit]
+Description=nebula-sync: replicate Pi-hole 1 to this Pi-hole
+After=network-online.target pihole-FTL.service
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/nebula-sync/nebula-sync.env
+ExecStart=/usr/local/bin/nebula-sync run
+DynamicUser=yes
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target
