@@ -46,9 +46,24 @@
     fail_msg: "Tailscale on {{ inventory_hostname }} is not logged in. Run once by hand: sudo tailscale up --advertise-routes={{ tailscale_routes }} --hostname={{ inventory_hostname }} --accept-dns=false, then approve the route and disable key expiry in the admin console."
     quiet: true
 
+# Exit-node routes (0.0.0.0/0 and ::/0) live in the same list. They are not managed here: ignore them.
+- name: Compare Tailscale settings with the inventory
+  ansible.builtin.set_fact:
+    ts_differs: >-
+      {{ (ts_now.AdvertiseRoutes | default([], true) | difference(['0.0.0.0/0', '::/0']) | sort)
+         != (tailscale_routes.split(',') | map('trim') | sort)
+         or ts_now.CorpDNS }}
+  vars:
+    ts_now: "{{ ts_prefs.stdout | from_json }}"
+
+# A dry run skips commands without a word, so say it here.
+- name: Dry run, Tailscale settings would change
+  ansible.builtin.debug:
+    msg: "tailscale set --advertise-routes={{ tailscale_routes }} --accept-dns=false"
+  changed_when: true
+  when: ansible_check_mode and ts_differs | bool
+
 # accept-dns off: the Pis must not ask themselves through the tailnet DNS
 - name: Subnet route advertised, tailnet DNS off
   ansible.builtin.command: tailscale set --advertise-routes={{ tailscale_routes }} --accept-dns=false
-  when: >-
-    (ts_prefs.stdout | from_json).AdvertiseRoutes | default([], true) | join(',') != tailscale_routes
-    or (ts_prefs.stdout | from_json).CorpDNS
+  when: ts_differs | bool
