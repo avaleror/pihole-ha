@@ -1,0 +1,4 @@
+# Managed by Ansible. Tried in order. The plain IPs at the end set the clock when DNS is down:
+# a Pi has no clock chip, and DNS over TLS needs the right time to check certificates.
+[Time]
+NTP={{ ntp_servers | join(' ') }}

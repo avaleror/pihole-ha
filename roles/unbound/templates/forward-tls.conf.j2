@@ -1,0 +1,11 @@
+# Managed by Ansible. Encrypted forwarding (DNS over TLS): the ISP sees the resolver, not the names.
+# No forward-first: if the resolver is down, fail. Never fall back to plain DNS.
+server:
+    tls-cert-bundle: /etc/ssl/certs/ca-certificates.crt
+
+forward-zone:
+    name: "."
+    forward-tls-upstream: yes
+{% for a in unbound_forward_tls %}
+    forward-addr: {{ a }}
+{% endfor %}

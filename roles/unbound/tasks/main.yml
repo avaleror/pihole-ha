@@ -18,6 +18,22 @@
     validate: unbound-checkconf %s
   notify: Restart unbound
 
+- name: Encrypted forwarding (DNS over TLS)
+  ansible.builtin.template:
+    src: forward-tls.conf.j2
+    dest: /etc/unbound/unbound.conf.d/forward-tls.conf
+    mode: "0644"
+    validate: unbound-checkconf %s
+  when: unbound_forward_tls | default([]) | length > 0
+  notify: Restart unbound
+
+- name: No encrypted forwarding, Unbound asks the root servers itself
+  ansible.builtin.file:
+    path: /etc/unbound/unbound.conf.d/forward-tls.conf
+    state: absent
+  when: unbound_forward_tls | default([]) | length == 0
+  notify: Restart unbound
+
 - name: Unbound running
   ansible.builtin.systemd_service:
     name: unbound

@@ -6,8 +6,19 @@ vrrp_id: 53
 lan_interface: eth0
 system_dns: "{{ vip }}"            # what the Pis use for their own lookups
 
+# Time servers, tried in order. Keep some by IP at the end: no DNS, no clock; wrong clock, no DNS over TLS.
+ntp_servers:
+  - 0.debian.pool.ntp.org
+  - 1.debian.pool.ntp.org
+  - 162.159.200.1      # time.cloudflare.com
+  - 192.53.103.108     # ptbtime1.ptb.de
+
 # Unbound listens here; Pi-hole forwards to it
 unbound_listen: "127.0.0.1#5335"
+
+# Encrypted upstream (DNS over TLS), as IP@853#certificate-name. Empty list = Unbound is recursive
+# and asks the root servers itself: no single resolver sees everything, but the ISP can read the queries.
+unbound_forward_tls: []
 
 # Local names under lab_domain. This list is the source of truth: records added
 # in the Pi-hole web UI get replaced on the next apply. Add them here instead.

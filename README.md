@@ -56,7 +56,7 @@ If `upgrade` fails halfway, it stops with keepalived off on that Pi, so the othe
 | Role | Where | What |
 |---|---|---|
 | base | Pis | `dig`, curl, wifi off in firmware. Checks the static IP, gateway and DNS but does not change them: `nmcli device reapply` drops the VIP for a moment |
-| unbound | Pis | Recursive resolver on 127.0.0.1:5335, DNSSEC validation |
+| unbound | Pis | Resolver on 127.0.0.1:5335, DNSSEC validation. Recursive by default; set `unbound_forward_tls` to forward over DNS over TLS instead |
 | pihole | Pis | Settings through `pihole-FTL --config`: upstream, listening mode, local records, `local=` for the lab domain, DB interval, app_sudo |
 | keepalived | Pis | VIP, priorities, health check (Pi-hole and Unbound, neither needs the internet), config file mode 600 |
 | log2ram | Pis | `/var/log` in RAM to save the SD cards, started again after package upgrades |
