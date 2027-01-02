@@ -39,11 +39,18 @@ ftl_settings:
   misc.dnsmasq_lines: ["local=/{{ lab_domain }}/"]   # does not sync through nebula-sync
   database.DBinterval: 300           # query DB to the SD card every 5 min, not every minute
   webserver.api.app_sudo: true       # nebula-sync needs it on both sides
+  webserver.port: "80or,443os,[::]:80or,[::]:443os"   # r = plain HTTP only redirects to HTTPS
+  # Where the redirect points: this Pi's own name, the one the certificate covers (the default is pi.hole)
+  webserver.domain: "{{ (lab_records | selectattr('ip', 'eq', ansible_host) | first).name ~ '.' ~ lab_domain }}"
 
 # nebula-sync, on the replica
 nebula_sync_version: 0.11.3
 nebula_sync_sha256: 67b978edf4e98e663c3a288510fdfd6f575e38bed9686aa468c59e147aacb33a
 nebula_sync_cron: "0 * * * *"
+# HTTPS by name: the sync sends passwords that can change settings. Both Pis need a certificate the
+# system trusts for these names, or the sync stops with a TLS error (it never falls back to HTTP).
+nebula_primary_url: "https://pihole1.{{ lab_domain }}"
+nebula_replica_url: "https://pihole2.{{ lab_domain }}"
 timezone: UTC                        # when nebula-sync's cron runs
 
 # Tailscale subnet router on both Pis (optional: set tailscale_enabled: false to skip the role)
@@ -54,6 +61,3 @@ tailscale_routes: 192.168.50.0/24
 backup_dir: "{{ lookup('env', 'HOME') }}/backups/pihole"
 backup_keep: 30
 backup_time: { minute: "30", hour: "3" }
-
-# Derived
-pihole_primary_ip: "{{ (groups.piholes | map('extract', hostvars) | selectattr('pihole_role', 'eq', 'primary') | first).ansible_host }}"

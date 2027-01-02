@@ -24,6 +24,7 @@ This is my own home setup, shared so you can use it, copy it and change it freel
 - Pi-hole v6 installed on both (`curl -sSL https://install.pi-hole.net | bash`). The repo configures Pi-hole, it does not install it.
 - SSH with a key and passwordless sudo on both Pis, from the machine that runs `./ha` (the backup host).
 - A free address for the VIP, also outside the DHCP range.
+- A certificate your systems trust on both Pis, for `pihole1` and `pihole2` under `lab_domain`. nebula-sync talks HTTPS and checks it. The repo does not install it.
 - Optional: Tailscale, logged in on both Pis. Set `tailscale_enabled: false` if you don't use it.
 
 ## Setup
@@ -57,11 +58,11 @@ If `upgrade` fails halfway, it stops with keepalived off on that Pi, so the othe
 |---|---|---|
 | base | Pis | `dig`, curl, wifi off in firmware. Checks the static IP, gateway and DNS but does not change them: `nmcli device reapply` drops the VIP for a moment |
 | unbound | Pis | Resolver on 127.0.0.1:5335, DNSSEC validation. Recursive by default; set `unbound_forward_tls` to forward over DNS over TLS instead |
-| pihole | Pis | Settings through `pihole-FTL --config`: upstream, listening mode, local records, `local=` for the lab domain, DB interval, app_sudo |
+| pihole | Pis | Settings through `pihole-FTL --config`: upstream, listening mode, local records, `local=` for the lab domain, DB interval, app_sudo, HTTP redirected to HTTPS |
 | keepalived | Pis | VIP, priorities, health check (Pi-hole and Unbound, neither needs the internet), config file mode 600 |
 | log2ram | Pis | `/var/log` in RAM to save the SD cards, started again after package upgrades |
 | tailscale | Pis | Package, forwarding, subnet route, tailnet DNS off. Login stays manual |
-| nebula_sync | replica | Hourly selective sync from the primary, release checksum pinned |
+| nebula_sync | replica | Hourly selective sync from the primary over HTTPS, release checksum pinned |
 | backup | backup host | Daily Teleporter backup of both Pis, 30 kept per Pi |
 
 **Local DNS records live in `group_vars/all/main.yml`.** Records added in the Pi-hole web page get replaced on the next `apply`. Blocklists, allow/deny lists and groups stay in the web page on the primary: nebula-sync copies them to the replica every hour.
@@ -78,7 +79,7 @@ Not automated yet:
 
 1. Flash Raspberry Pi OS Lite 64-bit with Raspberry Pi Imager: hostname, user, SSH key.
 2. Static IP with `nmcli` and passwordless sudo for your user.
-3. Install Pi-hole, then restore the newest Teleporter zip from the backup host.
+3. Install Pi-hole, then restore the newest Teleporter zip from the backup host. Install the certificate (`/etc/pihole/tls.pem`).
 4. Optional: `sudo tailscale up --advertise-routes=<your LAN> --accept-dns=false`, then approve the route and disable key expiry in the admin console.
 5. `./ha apply` does the rest.
 
